@@ -87,6 +87,7 @@ function normalizeQuery(value) {
     .replace(/[臺灣鐵橋園雲義營縣車號]/g, (c) => traditional[c])
     .replace('高速铁路', '高铁')
     .replace('城际铁路', '城际')
+    .replace(/宁安城际|南京至安庆(?:高铁)?/, '宁安高铁')
     .replace(/^THSR/, '台湾高铁');
   if (/^(?:台湾高铁|高铁|车次)\d{1,4}(?:次|号)?$/.test(term)) return term.match(/\d+/)[0].padStart(4, '0');
   if (/^\d{3,4}(?:次|号)$/.test(term)) return term.slice(0, -1).padStart(4, '0');
@@ -126,7 +127,9 @@ const all = db.runs.map(([code, model, bureau, s, g], id) => {
   if (eligible(code)) ids.forEach((i) => lines[i].runs.push(t));
   return t;
 });
-const national = all.filter((t) => eligible(t.code) && t.lines.length);
+const national = all.filter(
+  (t) => eligible(t.code) && (t.lines.length || t.g.some((j) => db.extra.links[j])),
+);
 const ranks = (t) =>
   (t.family === 'TW' ? 1 : 'GTCKD'.indexOf(t.family) + 1) * 1e5 + (((t.id * 2654435761) >>> 0) % 100000);
 national.forEach((t) => (t.rank = ranks(t)));
@@ -201,6 +204,7 @@ function updateLevel() {
     '<span><i class="node hub"></i>枢纽城市</span><span><i class="node"></i>' +
     (tier === 2 ? '车站' : '途经城市') +
     '</span><span><i class="miniTrain"></i>在途列车</span>' +
+    (!line && W > 850 ? '<span><i class="auxKey" style="background:#b7cad9"></i>补充轨迹</span>' : '') +
     (tier && opts.branches && !line ? '<span><i class="auxKey"></i>其他停站联系</span>' : '');
 }
 // Main-line stops use the exact path and interpolator used to move trains.
@@ -540,10 +544,12 @@ function position(t, m = minute) {
     frac: p,
     x,
     li: seg?.[0],
+    extra: seg ? 0 : db.extra.links[t.g[i]] || 0,
     pos,
     dir: seg && seg[4] < seg[3] ? -1 : 1,
   };
 }
+const hasMapPosition = (p) => p.li != null || !!p.extra;
 function onLine(t, l = line) {
   return enroute(t) && (!l || includesRoute(position(t).li, l));
 }
@@ -900,7 +906,8 @@ function renderPanel(keep = false) {
   } else {
     const matched = lines.filter((l) =>
       q
-        ? [l.name, first(l), last(l)].some((v) => v.includes(q))
+        ? [l.name, first(l), last(l)].some((v) => v.includes(q)) ||
+          l.stops.some((ids) => ids.some((i) => names[i].includes(q)))
         : cat === '全部' || ((cat === '骨干线路') === l.major && (!area || l.area === area)),
     );
     const taiwan = matched.findIndex((l) => l.id === db.thsr.line);
@@ -1064,7 +1071,7 @@ function showLine(id, solo = false) {
     const spanX = Math.max(...x) - Math.min(...x),
       spanY = Math.max(...y) - Math.min(...y);
     if (mobile() || W < 850 || Math.max(spanX, spanY) < 118) {
-      z = clamp(Math.min((W - 110) / Math.max(1, spanX), (Hmap - 210) / Math.max(1, spanY)), 1, 6);
+      z = clamp(Math.min((W - 110) / Math.max(1, spanX), (Hmap - 210) / Math.max(1, spanY)), 1, 13);
       dx = (W / 2 - (Math.min(...x) + Math.max(...x)) / 2) * z;
       dy = (Hmap / 2 - (Math.min(...y) + Math.max(...y)) / 2) * z + 18;
       redraw = true;
@@ -1321,6 +1328,23 @@ const geographicPaths = Object.fromEntries(
   ]),
 );
 const zonePaths = db.zones.regions.map((a) => vectorPath(db.base.provinces.slice(a.start, a.end), true));
+const extraInk = vectorPath(db.extra.paths, false);
+let geoProject;
+const extraTracks = new Map();
+function getExtra(id) {
+  const idx = Math.abs(id) - 1;
+  if (!extraTracks.has(idx)) {
+    const f = db.extra.paths[idx],
+      path = [];
+    let d = 0;
+    for (let i = 0; i < f.length; i += 2) {
+      if (i) d += Math.hypot(f[i] - f[i - 2], f[i + 1] - f[i - 1]);
+      path.push({ x: f[i], y: -f[i + 1], d });
+    }
+    extraTracks.set(idx, { path, offsets: [0, d], extra: true, color: '#668ba8' });
+  }
+  return extraTracks.get(idx);
+}
 function nationalGraph() {
   const narrow = W < 660;
   const usable = Hmap - (narrow ? 125 : 68);
@@ -1356,6 +1380,12 @@ function nationalGraph() {
   ctx.strokeStyle = '#b4d9ef';
   ctx.lineWidth = clamp(0.62 * Math.sqrt(z), 0.55, 2.4) / unit;
   ctx.stroke(geographicPaths.rivers_lake_centerlines);
+  geoProject = project;
+  if (!line) {
+    ctx.lineWidth = clamp(0.9 * Math.sqrt(z), 0.9, 2.25) / unit;
+    ctx.strokeStyle = z < 1.5 ? '#cfdae3' : '#b7cad9';
+    ctx.stroke(extraInk);
+  }
   ctx.restore();
   const lookup = new Map();
   for (const l of lines) {
@@ -1363,7 +1393,11 @@ function nationalGraph() {
     const labels = new Map(l.points.filter((p) => p[2]).map((p) => [p[3], p[2]]));
     for (const [k, ids] of l.stops.entries()) {
       const pos = project(...db.rail.coords[ids[0]]);
-      const name = labels.get(k);
+      const name =
+        labels.get(k) ||
+        (line && includesRoute(l.id) && (k === 0 || k === l.stops.length - 1)
+          ? areaById.get(ids[0]) || names[ids[0]]
+          : null);
       if (name && !lookup.has(name)) {
         const location = db.base.centers[name] ? project(...db.base.centers[name]) : pos;
         lookup.set(name, { ...location, name, k, big: hubSet.has(name), li: l.id });
@@ -1492,7 +1526,10 @@ function renderMap() {
     for (let t of tracks) drawLine(ctx, t, lw + 1.45, '#fff');
     for (let t of tracks) {
       const emph = selectedLine === t.li && t.li >= 0;
-      drawLine(ctx, t, emph ? lw + 2.6 : lw, t.color);
+      const regional = !graph && !lines[t.li].major;
+      ctx.globalAlpha = regional && !emph ? (z < 1.5 ? 0.56 : 0.74) : 1;
+      drawLine(ctx, t, emph ? lw + 2.6 : regional ? lw * 0.87 : lw, t.color);
+      ctx.globalAlpha = 1;
     }
     if (selectedLine >= 0 && !graph)
       drawLine(ctx, tracks[selectedLine], lw + 2.4, tracks[selectedLine].color);
@@ -1810,6 +1847,7 @@ function renderMoving() {
   const add = (t, p, tr, point, direction = 1) => {
     running++;
     const coord = pointAt(tr, point);
+    if (tr.extra) Object.assign(coord, geoProject(coord.x, -coord.y));
     let { x, y, angle } = coord;
     if (!opts.trains || !Number.isFinite(x + y) || x < 0 || y < 0 || x > W || y > Hmap + 4) return;
     const pri = (lastShown.has(t.id) ? -1e6 : 0) + (t.rank || 0);
@@ -1822,6 +1860,10 @@ function renderMoving() {
     for (const t of line ? line.runs : national) {
       if (!enroute(t) || (line && !matchesKind(t))) continue;
       const p = position(t);
+      if (!line && p.extra) {
+        add(t, p, getExtra(p.extra), p.extra < 0 ? 1 - p.frac : p.frac, p.extra < 0 ? -1 : 1);
+        continue;
+      }
       if (p.li == null || (line && !includesRoute(p.li))) continue;
       add(t, p, graph || tracks[p.li], p.pos, p.dir);
     }
@@ -1960,7 +2002,7 @@ function buildChart() {
       if (
         x >= t.a &&
         x < t.b &&
-        (train || (line ? includesRoute(position(t, m).li) : position(t, m).li != null))
+        (train || (line ? includesRoute(position(t, m).li) : hasMapPosition(position(t, m))))
       )
         counts[slot]++;
     }
@@ -2609,7 +2651,7 @@ $('#copy').innerHTML =
   num(names.length) +
   ' 条车站记录。查询覆盖全部记录。全国图展示匹配到 ' +
   lines.length +
-  ' 条线路的 G、T、K、C、D 字头车次及台湾高铁列车。<a href="https://www.12306.cn/mormhweb/zxdt/202611/t20261105_46591.html?tab=t2" target="_blank" rel="noopener">车次编码说明</a></p>' +
+  ' 条线路或补充轨迹的 G、T、K、C、D 字头车次及台湾高铁列车。<a href="https://www.12306.cn/mormhweb/zxdt/202611/t20261105_46591.html?tab=t2" target="_blank" rel="noopener">车次编码说明</a></p>' +
   '<h3>台湾高铁</h3><p>南港至左营共 12 站，按当天南下、北上共 ' +
   db.thsr.count +
   ' 班列车的到发时刻推演。可搜索「台湾高铁」「左营」或车次「0129」。南港、台北两站归入台北，板桥归入新北，左营归入高雄。每日重复这份时刻表，未计入其他日期的班次调整。</p>' +
@@ -2618,7 +2660,7 @@ $('#copy').innerHTML =
   ' 个城市及地区分组或 ' +
   num(places.length) +
   ' 个去重站名。同城分组参考 <a href="https://kyfw.12306.cn/otn/resources/js/framework/station_name.js" target="_blank" rel="noopener">铁路 12306 站名表</a>，未匹配到分组的车站按原名显示。灰线是按列车停站顺序简化的联系，不能用来判断实际轨道或高铁覆盖。</p>' +
-  '<h3>如何阅读这张图</h3><p>全国图采用阿尔伯斯等积投影，海岸线和水系来自 <a href="https://www.naturalearthdata.com/downloads/10m-physical-vectors/" target="_blank" rel="noopener">Natural Earth</a>，省界和城市中心参考 <a href="https://datav.aliyun.com/portal/school/atlas/area_selector" target="_blank" rel="noopener">DataV</a>。缺少中心坐标的分组使用当地代表站。车站坐标来自列车视界及<a href="https://github.com/repeat/taiwan-high-speed-rail-stations" target="_blank" rel="noopener">台湾高铁站资料</a>。990 个相邻站区间中，923 个使用简化轨迹，另 67 个按站址直连。数据可能存在局部偏移，仅供运行图展示。单线图与车次详情按站序示意。线路参考 <a href="https://www.china-emu.cn/RailRoads/Mainlines/" target="_blank" rel="noopener">骨干线路</a> 和 <a href="https://www.china-emu.cn/RailRoads/Area/" target="_blank" rel="noopener">区域线路</a>，按轨迹和停站推断归属。共线、平行线路与跨线车可能有误，部分站点及区段已简化。</p>' +
+  '<h3>如何阅读这张图</h3><p>全国图采用阿尔伯斯等积投影，海岸线和水系来自 <a href="https://www.naturalearthdata.com/downloads/10m-physical-vectors/" target="_blank" rel="noopener">Natural Earth</a>，省界和城市中心参考 <a href="https://datav.aliyun.com/portal/school/atlas/area_selector" target="_blank" rel="noopener">DataV</a>。缺少中心坐标的分组使用当地代表站。车站坐标来自列车视界及<a href="https://github.com/repeat/taiwan-high-speed-rail-stations" target="_blank" rel="noopener">台湾高铁站资料</a>。区域线路以浅色显示。1,478 个相邻站区间中，1,391 个使用简化轨迹，另 87 个按站址直连。蓝灰细线表示尚未完整归入具名线路的列车轨迹，仅在未筛选的全国图中显示。数据可能存在局部偏移，仅供运行图展示。单线图与车次详情按站序示意。线路参考 <a href="https://www.china-emu.cn/RailRoads/Mainlines/" target="_blank" rel="noopener">骨干线路</a> 和 <a href="https://www.china-emu.cn/RailRoads/Area/" target="_blank" rel="noopener">区域线路</a>，按轨迹和停站推断归属。共线、平行线路与跨线车可能有误，部分站点及区段已简化。</p>' +
   '<p>在途数包含按当前时刻推算处于图示线路上的列车。密集处只展示部分图标和车次标签。单线列表包括途经该线的全程车次。车次图按实际停站顺序排列。</p>' +
   '<h3>时间与交互</h3><p>实时推演采用北京时间，每日重复这份时刻表。午夜后兼顾前一天出发的跨日列车。下方柱图按 10 分钟采样。拖动时间轴切换为模拟，点「实时」恢复。点「多选」可同时勾选多条线路。沿途省份用浅色区分，按地图上的线路轨迹与省界相交计算。跨线车在合计和在途统计中只计一次。选中线路后，其他线路置灰。点击「查看单线图」展开所有沿途站。鼠标悬停在列车图标、车次标签或列表车次上可查看推算状态，滚轮或双指缩放。</p>';
 new ResizeObserver(() => {
@@ -2630,4 +2672,6 @@ buildChart();
 resize();
 tick(true);
 if (new URLSearchParams(location.search).get('line') === 'thsr') showLine(db.thsr.line, true);
+if (new URLSearchParams(location.search).get('line') === 'ningan')
+  showLine(lines.find((l) => l.name === '宁安高铁').id);
 requestAnimationFrame(loop);

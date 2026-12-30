@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=5,viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>高铁脉动 · RailPulse | 全国高铁运行图</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%232562eb' width='32' height='32' rx='8'/%3E%3Cpath fill='white' d='M5 21L10 10H18Q22 10 28 21Z'/%3E%3C/svg%3E">
+<style>/*CSS*/</style>
+</head>
+<body>
+<header>
+ <button class="brand" data-act="home" aria-label="高铁脉动 首页">
+ <svg viewBox="0 0 44 44" width="40" height="40" aria-hidden="true">
+  <defs><linearGradient id="b" x1=".1" x2=".8" y1="0" y2="1"><stop stop-color="#3981ff"/><stop offset="1" stop-color="#1252dd"/></linearGradient></defs>
+  <rect width="44" height="44" rx="12" fill="url(#b)"/>
+  <path d="M8 14.3H21.4C25.8 14.3 27.9 15.5 31.3 18.7L38.1 25C39.1 26.1 38.4 27.8 36.8 27.8H5.6L8.2 24.9H29.8L26.9 22.3H10.2L12.8 19.4H23.5L20.6 16.8H5.7Z" fill="white"/>
+  <path d="M6.5 30H35.6L33 32.2H4.4Z" fill="#bce3ff"/>
+ </svg>
+ <span>高铁脉动<small>RAILPULSE</small></span></button>
+ <nav><button data-act="home" id="home" class="nav active"><i data-i="map"></i>路网总览</button><button data-act="trains" id="trains" class="nav"><i data-i="train"></i>车次查询</button></nav>
+ <div class="fill"></div>
+ <div class="clock"><span class="led"></span><span>北京时间</span><b id="now"></b></div>
+ <span class="divide"></span><button class="info" data-act="info" title="数据说明"><i data-i="info"></i><span>数据说明</span></button>
+ <button class="iconBtn" id="full" data-act="full" aria-label="全屏" title="全屏"><i data-i="full"></i></button>
+</header>
+<div id="layout">
+ <div id="mask" data-act="close"></div>
+ <aside id="left">
+ <div class="searchWrap"><label class="search"><i data-i="search"></i><input id="search" aria-label="搜索城市、车站、车次或线路" placeholder="搜索城市、车站、车次或线路" autocomplete="off" spellcheck="false"><kbd id="key">/</kbd><button data-act="clear" id="clear" aria-label="清空" hidden><i data-i="x"></i></button></label><button class="mobile iconBtn" data-act="close" title="关闭侧栏"><i data-i="x"></i></button></div>
+ <div id="panel"></div>
+ </aside>
+ <main>
+ <div id="map" tabindex="0" aria-label="可拖动和缩放的高铁运行地图"><canvas id="base"></canvas><canvas id="moving"></canvas></div>
+ <div id="mapTitle"></div>
+ <button class="fold" data-act="fold" title="收起或展开侧栏"><i data-i="left"></i></button>
+ <div id="mapTools">
+  <button class="tool" data-act="layers" id="layers" aria-label="图层设置" title="图层设置"><i data-i="layers"></i></button>
+  <div class="toolGroup"><button data-act="in" aria-label="放大" title="放大"><i data-i="plus"></i></button><button data-act="out" aria-label="缩小" title="缩小"><i data-i="minus"></i></button><button data-act="fit" aria-label="适应窗口" title="适应窗口"><i data-i="fit"></i></button></div>
+ </div>
+ <div id="layerBox" class="popup" hidden></div>
+ <div id="tip" hidden></div>
+ <div id="journey" hidden>
+  <svg viewBox="0 0 440 126" aria-hidden="true" class="scene">
+    <defs>
+      <linearGradient id="metal" x2="0" y2="1"><stop stop-color="#fff"/><stop offset=".38" stop-color="#f8fcff"/><stop offset=".7" stop-color="#deebfc"/><stop offset="1" stop-color="#abc6ec"/></linearGradient>
+      <linearGradient id="hill"><stop stop-color="#dceafa"/><stop offset="1" stop-color="#c4dcf5"/></linearGradient>
+    </defs>
+    <circle cx="365" cy="34" r="23" fill="#ffdda2"/>
+    <path d="M0 62L41 46Q53 42 65 48L104 61L160 27Q176 18 193 29L235 54L286 31Q300 25 312 32L358 58L390 41Q401 34 419 44L440 58V108H0Z" fill="#deeafa"/>
+    <path d="M0 37L16 31Q24 28 33 33L117 68L145 57Q156 52 177 61L200 72L257 52Q272 47 282 52L316 69L364 57Q376 53 392 59L440 78V107H0Z" fill="url(#hill)"/>
+    <g fill="none" stroke="#fff" stroke-linecap="round" stroke-width="4"><path d="M23 21h48m-28 7h53M235 20h37m-21-6h28m88 15h26"/></g>
+    <g stroke="#84a3ca" fill="none"><path d="M0 30Q100 52 187 30T440 30M0 45H440M64 45V106M65 35L82 45M315 45V106M316 28L340 45"/><path d="M64 32V105M315 25V105" stroke-width="3"/></g>
+    <g fill="#8ba5c7"><path d="M0 101H440V111H0zm58 11h32l-5 5v9H63v-9zm242 0h32l-5 5v9h-22v-9z"/><path d="M0 105H440" stroke="#dce8f8" stroke-width="3"/></g>
+    <path d="M0 98h385l-8 3H0" fill="#173c73"/>
+    <path d="M0 57H257Q285 57 307 68L336 81Q347 85 388 90Q419 95 393 98H0Z" fill="url(#metal)" stroke="#9cb7d7" stroke-width="1"/>
+    <path d="M0 67H281Q300 67 314 74L333 83H0ZM285 61Q307 64 340 81L318 78L294 66Z" fill="#12386a"/>
+    <path d="M0 88H333Q354 89 393 95H345L298 92H0Z" fill="#2166e4"/>
+    <path d="M0 62H266" stroke="#a8c6e4" stroke-width="1.4"/>
+    <path d="M0 75H273" stroke="#75a7ce" stroke-width="7" stroke-dasharray="16 7"/>
+    <path d="M91 57V98M95 57V98" stroke="#2c4972" stroke-width="3"/>
+    <path d="M108 95V61h14V95ZM257 95V61H271V95Z" stroke="#8da8cb" fill="none"/>
+    <path d="M98 56H161M134 56L153 50L137 45H158" fill="none" stroke="#385e91" stroke-width="2"/>
+    <path d="M359 89l11 1-4 2-11-1Z" fill="#fff"/>
+  </svg>
+  <div class="journeyWords"></div>
+</div>
+ <div id="legend"></div>
+ <div id="level" role="group" aria-label="地图细节">
+  <button data-level="1" title="查看全国主要枢纽">全国</button>
+  <button data-level="2.4" title="放大查看沿途城市">城市</button>
+  <button data-level="6.5" title="放大查看详细站点">车站</button>
+  <output id="zoomValue" aria-label="缩放比例">1×</output>
+ </div>
+ <div class="player">
+  <button class="play" id="play" data-act="play" title="暂停"></button>
+  <div class="playRest"><b id="time">--:--:--</b><div id="mode"></div></div>
+  <div id="scrubber"><canvas id="chart"></canvas><input type="range" id="slider" min="0" max="86399" value="0" step="1" aria-label="回放时刻"><div id="ticks"></div><span id="hoverTime" hidden></span></div>
+  <div class="speedWrap"><button data-act="speed" id="speed" title="播放速度"></button><div class="popup" id="speeds" hidden></div></div>
+  <button id="live" data-act="live" title="回到当前北京时间"><i data-i="live"></i><span>实时</span></button>
+ </div>
+ <div id="mobileMenu"><button data-act="open"><i data-i="sliders"></i>线路筛选</button><button data-act="trains"><i data-i="search"></i>搜索车次</button></div>
+ </main>
+</div>
+<dialog id="about">
+ <div class="aboutTop"><h2>数据说明</h2><button class="iconBtn" data-act="dismiss" aria-label="关闭"><i data-i="x"></i></button></div>
+ <div id="copy"></div>
+</dialog>
+<script id="data" type="application/json">/*DATA*/</script>
+<script>/*APP*/</script>
+</body></html>

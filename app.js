@@ -66,7 +66,7 @@ const first = (l) => names[l.stops[0][0]],
   last = (l) => names[l.stops.at(-1)[0]];
 const flag = (l) => '<span class="flag" style="--c:' + l.color + '"></span>';
 const isTHSR = (code) => /^\d{4}$/.test(code);
-const eligible = (code) => isTHSR(code) || 'GTKCD'.includes(code[0]);
+const eligible = (code) => isTHSR(code) || 'GTKCDVSZN'.includes(code[0]);
 const matchesKind = (t) => !kind || t.family === kind || t.direction === kind;
 const traditional = {
   臺: '台',
@@ -97,6 +97,8 @@ lines.forEach((l, id) => {
   l.id = id;
   l.runs = [];
   l.major = ['横向', '纵向'].includes(l.area);
+  l.group = (l.slow ? '普速' : '高速') + (l.major ? '骨干' : '区域');
+  if (l.slow) l.color = ['#a05c32', '#667481', '#397877', '#885c82', '#927139'][id % 5];
 });
 const all = db.runs.map(([code, model, bureau, s, g], id) => {
   const ids = new Set();
@@ -131,7 +133,8 @@ const national = all.filter(
   (t) => eligible(t.code) && (t.lines.length || t.g.some((j) => db.extra.links[j])),
 );
 const ranks = (t) =>
-  (t.family === 'TW' ? 1 : 'GTCKD'.indexOf(t.family) + 1) * 1e5 + (((t.id * 2654435761) >>> 0) % 100000);
+  (t.family === 'TW' ? 1 : 'GTCKDVSZN'.indexOf(t.family) + 1) * 1e5 +
+  (((t.id * 2654435761) >>> 0) % 100000);
 national.forEach((t) => (t.rank = ranks(t)));
 national.sort((a, b) => a.rank - b.rank);
 // City names combine 12306 groupings and the THSR station locations. Station IDs point
@@ -203,9 +206,14 @@ function updateLevel() {
   $('#legend').innerHTML =
     '<span><i class="node hub"></i>枢纽城市</span><span><i class="node"></i>' +
     (tier === 2 ? '车站' : '途经城市') +
-    '</span><span><i class="miniTrain"></i>在途列车</span>' +
-    (!line && W > 850 ? '<span><i class="auxKey" style="background:#b7cad9"></i>补充轨迹</span>' : '') +
-    (tier && opts.branches && !line ? '<span><i class="auxKey"></i>其他停站联系</span>' : '');
+    '</span><span><i class="miniTrain"></i>行进方向</span>' +
+    (!line && cat === '全部' && W > 850 ? '<span style="color:#99603c">┄ 普速</span>' : '') +
+    (extraVisible() && W > 850
+      ? '<span><i class="auxKey" style="background:#b7cad9"></i>补充轨迹</span>'
+      : '') +
+    (tier && opts.branches && !line && cat === '全部'
+      ? '<span><i class="auxKey"></i>其他停站联系</span>'
+      : '');
 }
 // Main-line stops use the exact path and interpolator used to move trains.
 // Thin auxiliary links are simplified scheduled connections, not named railways.
@@ -219,7 +227,9 @@ function placeNetwork(lookup, project) {
   const highlight = new Set(selected?.ids || []);
   const points = [];
   for (const p of places) pointByStation.set(p.id, project(...db.rail.coords[p.id]));
-  if (showCities && !line && opts.branches) {
+  const scope =
+    !line && cat !== '全部' ? new Set(lines.filter(groupOK).flatMap((l) => l.stops.flat())) : null;
+  if (showCities && !scope && !line && opts.branches) {
     const primary = new Path2D(),
       local = new Path2D();
     const outside = (a, b) =>
@@ -254,6 +264,7 @@ function placeNetwork(lookup, project) {
       chosen: !!(selected?.isCity && selected.name === name),
     };
     hubPositions.set(name, pin);
+    if (scope && !ids.some((i) => scope.has(i)) && !pin.chosen) continue;
     seen.add(name);
     if (!fine || pin.chosen) points.push(pin);
     if (!fine) {
@@ -277,6 +288,7 @@ function placeNetwork(lookup, project) {
         chosen: !!(selected?.isCity && selected.name === city.name),
       };
       hubPositions.set(city.name, pin);
+      if (scope && !city.ids.some((i) => scope.has(i)) && !pin.chosen) continue;
       if (inFrame(pin) && ((showCities && !fine) || pin.chosen)) {
         points.push(pin);
         cityPins.add(city.primary);
@@ -288,6 +300,7 @@ function placeNetwork(lookup, project) {
       const pt = pointByStation.get(p.id);
       if (!inFrame(pt)) continue;
       let focus = highlight.has(p.id);
+      if (scope && !scope.has(p.id) && !focus) continue;
       if (
         !focus &&
         (cityPins.has(p.id) ||
@@ -374,8 +387,8 @@ function placeNetwork(lookup, project) {
             break;
           }
         }
-    // Resolve city label collisions with leaders, keeping every geographic pin fixed.
-    if (p.isCity && z >= 1.78) collision = false;
+    // Keep nearby pins selectable without stacking their circles.
+    if (p.isCity && z >= 1.78) collision = accepted.some((q) => dist(p, q) < (q.big ? 21 : 10));
     if (collision) continue;
     let key = gx + ',' + gy;
     if (!boxes.has(key)) boxes.set(key, []);
@@ -549,7 +562,68 @@ function position(t, m = minute) {
     dir: seg && seg[4] < seg[3] ? -1 : 1,
   };
 }
-const hasMapPosition = (p) => p.li != null || !!p.extra;
+let showExtra = false;
+const groupOK = (l) => cat === '全部' || (l.group.startsWith(cat) && (!area || area === l.area));
+const extraVisible = () => !line && cat === '全部' && showExtra;
+const hasMapPosition = (p) => (p.li != null ? groupOK(lines[p.li]) : extraVisible() && !!p.extra);
+function refreshGroup() {
+  selectedLine = -1;
+  redraw = true;
+  renderPanel();
+  buildChart();
+  tick(true);
+}
+function groupControls() {
+  const cats = ['高速骨干', '高速区域', '普速骨干', '普速区域'];
+  return (
+    '<div class="scopeTabs" role="group" aria-label="路网总览">' +
+    ['全部', '高速', '普速']
+      .map(
+        (c) =>
+          '<button data-cat="' +
+          c +
+          '" aria-pressed="' +
+          (cat === c) +
+          '">' +
+          (c === '全部' ? '全部路网' : c + '线路') +
+          '</button>',
+      )
+      .join('') +
+    '</div>' +
+    '<div class="railGroups">' +
+    cats
+      .map(
+        (c) =>
+          '<button data-cat="' +
+          c +
+          '" aria-pressed="' +
+          (cat === c) +
+          '">' +
+          c +
+          '<small>' +
+          lines.filter((l) => l.group === c).length +
+          '</small></button>',
+      )
+      .join('') +
+    '</div>' +
+    (cat === '全部'
+      ? '<label class="extraSwitch"><input id="extraSwitch" type="checkbox" ' +
+        (showExtra ? 'checked' : '') +
+        '>显示未完整归类的轨迹</label>'
+      : cat.length === 2
+        ? ''
+        : '<div class="selectRow"><button class="resetGroup" data-cat="全部">全部线路</button>' +
+          select(
+            'area',
+            [
+              ['', cat.endsWith('区域') ? '全部地区' : '全部方向'],
+              ...[...new Set(lines.filter((l) => l.group === cat).map((l) => l.area))].map((a) => [a, a]),
+            ],
+            area,
+          ) +
+          '</div>')
+  );
+}
 function onLine(t, l = line) {
   return enroute(t) && (!l || includesRoute(position(t).li, l));
 }
@@ -590,6 +664,8 @@ function railItem(l) {
       '<span><b>' +
       esc(l.name) +
       '</b><small>' +
+      l.group +
+      ' · ' +
       first(l) +
       arrow +
       last(l) +
@@ -603,6 +679,8 @@ function railItem(l) {
     '<span><b>' +
     esc(l.name) +
     '</b><small>' +
+    l.group +
+    ' · ' +
     first(l) +
     arrow +
     last(l) +
@@ -908,7 +986,7 @@ function renderPanel(keep = false) {
       q
         ? [l.name, first(l), last(l)].some((v) => v.includes(q)) ||
           l.stops.some((ids) => ids.some((i) => names[i].includes(q)))
-        : cat === '全部' || ((cat === '骨干线路') === l.major && (!area || l.area === area)),
+        : groupOK(l),
     );
     const taiwan = matched.findIndex((l) => l.id === db.thsr.line);
     if (taiwan > 0) matched.splice(cat === '全部' ? 3 : 0, 0, matched.splice(taiwan, 1)[0]);
@@ -927,44 +1005,16 @@ function renderPanel(keep = false) {
           '</button>',
       ) +
       (picking ? selectionChips() : '') +
-      (q
-        ? ''
-        : '<div class="segment">' +
-          ['全部', '骨干线路', '区域线路']
-            .map(
-              (str) =>
-                '<button data-cat="' +
-                str +
-                '" class="' +
-                (str === cat ? 'sel' : '') +
-                '">' +
-                str +
-                '</button>',
-            )
-            .join('') +
-          '</div>' +
-          (cat === '全部'
-            ? ''
-            : '<div class="selectRow">' +
-              select(
-                'area',
-                [
-                  ['', cat === '区域线路' ? '全国各区域' : '全部方向'],
-                  ...(cat === '区域线路'
-                    ? ['华北', '华东', '华中', '华南', '西南', '西北', '东北', '台湾']
-                    : ['纵向', '横向']
-                  ).map((a) => [a, a + (cat === '区域线路' ? '地区' : '通道')]),
-                ],
-                area,
-              ) +
-              '</div>')) +
+      (q ? '' : groupControls()) +
       scroll(
         (picking
           ? ''
-          : '<button class="item all sel" data-act="home">' +
+          : '<button class="item all ' +
+            (cat === '全部' ? 'sel' : '') +
+            '" data-act="home">' +
             icon('layers') +
             '全国路网' +
-            icon('check') +
+            (cat === '全部' ? icon('check') : '') +
             '</button>') +
           (matched.length ? matched.map(railItem).join('') : '<div class="empty">没有匹配的线路</div>') +
           '<div class="scrollFoot">已展示全部 ' +
@@ -1381,7 +1431,7 @@ function nationalGraph() {
   ctx.lineWidth = clamp(0.62 * Math.sqrt(z), 0.55, 2.4) / unit;
   ctx.stroke(geographicPaths.rivers_lake_centerlines);
   geoProject = project;
-  if (!line) {
+  if (extraVisible()) {
     ctx.lineWidth = clamp(0.9 * Math.sqrt(z), 0.9, 2.25) / unit;
     ctx.strokeStyle = z < 1.5 ? '#cfdae3' : '#b7cad9';
     ctx.stroke(extraInk);
@@ -1523,12 +1573,28 @@ function renderMap() {
     if (includesRoute(selectedLine))
       drawLine(ctx, tracks[selectedLine], lw + 2.4, lines[selectedLine].color);
   } else {
-    for (let t of tracks) drawLine(ctx, t, lw + 1.45, '#fff');
-    for (let t of tracks) {
+    const visible = graph
+      ? tracks
+      : tracks
+          .filter((t) => groupOK(lines[t.li]))
+          .sort((a, b) => Number(lines[b.li].slow) - Number(lines[a.li].slow));
+    for (let t of visible) drawLine(ctx, t, lw + 1.45, '#fff');
+    for (let t of visible) {
       const emph = selectedLine === t.li && t.li >= 0;
       const regional = !graph && !lines[t.li].major;
       ctx.globalAlpha = regional && !emph ? (z < 1.5 ? 0.56 : 0.74) : 1;
-      drawLine(ctx, t, emph ? lw + 2.6 : regional ? lw * 0.87 : lw, t.color);
+      const slow = !graph && lines[t.li].slow;
+      if (slow && cat === '全部' && !emph) {
+        ctx.setLineDash([5, 3]);
+        ctx.globalAlpha = regional ? 0.52 : 0.72;
+      }
+      drawLine(
+        ctx,
+        t,
+        emph ? lw + 2.6 : slow && cat === '全部' ? lw * 0.68 : regional ? lw * 0.87 : lw,
+        t.color,
+      );
+      ctx.setLineDash([]);
       ctx.globalAlpha = 1;
     }
     if (selectedLine >= 0 && !graph)
@@ -1562,9 +1628,40 @@ function renderMap() {
     ),
   ];
   occupied.push(...blockers);
+  // Reserve a compact label slot beside hubs before drawing minor pins.
+  if (!graph && z >= HOT_ZOOM && z < FINE_ZOOM && !line) {
+    const protectedPins = nodes.filter((p) => p.big || p.chosen || p.highlight);
+    const slots = [];
+    for (const hub of protectedPins) {
+      const w = hub.name.length * 15 + 4;
+      const alternatives = [
+        [0, 21],
+        [0, -21],
+        [w / 2 + 13, 0],
+        [-w / 2 - 13, 0],
+      ]
+        .map(([x, y]) => rect(hub.x + x, hub.y + y, w, 18))
+        .filter(
+          (b) =>
+            b.x > 3 &&
+            b.y > 3 &&
+            b.x + b.w < W - 3 &&
+            b.y + b.h < Hmap &&
+            !blockers.some((a) => hit(a, b, 3)) &&
+            !slots.some((a) => hit(a, b, 3)) &&
+            !protectedPins.some((q) => q !== hub && inside(q, b, 11)),
+        );
+      const cost = (b) => nodes.reduce((v, q) => v + Number(inside(q, b, 8)), 0);
+      if (alternatives.length) slots.push(alternatives.sort((a, b) => cost(a) - cost(b))[0]);
+    }
+    nodes = nodes.filter((p) => p.big || p.chosen || p.highlight || !slots.some((b) => inside(p, b, 8)));
+  }
   const visible = nodes.filter((p) => p.x > -18 && p.x < W + 18 && p.y > -18 && p.y < Hmap + 25);
   for (let p of visible) {
-    const scale = graph ? zoom : Math.min(1.17, zoom * 0.81);
+    const scale = graph
+      ? zoom
+      : Math.min(1.1, zoom * 0.81) *
+        (p.big || p.chosen || p.highlight || line ? 1 : z < FINE_ZOOM ? 0.77 : 0.89);
     const r =
         (graph
           ? p.big
@@ -1625,7 +1722,14 @@ function renderMap() {
     台中: 3,
     高雄: 3,
   };
+  const labelled = [];
   for (let p of visible) {
+    const ordinary = z >= HOT_ZOOM && !graph && !p.chosen && !p.highlight && !p.big;
+    if (ordinary && !line) {
+      if (z >= HOT_ZOOM && z < 2.65 && p.minor) continue;
+      const spacing = z < 2.65 ? 76 : z < FINE_ZOOM ? 57 : z < 6 ? 45 : z < 10 ? 32 : 20;
+      if (labelled.some((q) => dist(p, q) < spacing)) continue;
+    }
     if (!opts.cities && !graph && !p.chosen) continue;
     if (
       !line &&
@@ -1669,7 +1773,7 @@ function renderMap() {
                 ? 12
                 : W < 1030
                   ? 11
-                  : 12) * Math.min(1.19, zoom);
+                  : 12) * Math.min(graph ? 1.19 : 1.06, zoom);
     const w = p.name.length * fs,
       h = fs + 1.4;
     if (graph) {
@@ -1711,7 +1815,7 @@ function renderMap() {
         box.y < 1 ||
         box.x + w > W - 1 ||
         box.y + h > Hmap + 8 ||
-        occupied.some((r) => hit(r, bounds, 1.3))
+        occupied.some((r) => r !== p.box && hit(r, bounds, ordinary ? (r.pin ? 2 : 5) : 1.3))
       )
         continue;
       let s = i * 0.22 + (pref[p.name] === i ? -1.5 : 0);
@@ -1724,33 +1828,11 @@ function renderMap() {
         score = s;
       }
     }
-    if (!best && (p.chosen || (p.isCity && z >= 1.78) || p.highlight)) {
-      for (let off of [17, 26, 36, 48, 62, 80]) {
-        for (let [vx, vy] of cand) {
-          const x = p.x + vx * (w / 2 + off),
-            y = p.y + vy * (h / 2 + off);
-          const box = rect(x, y, w, h);
-          if (
-            box.x < 5 ||
-            box.y < 5 ||
-            box.x + w > W - 6 ||
-            box.y + h > Hmap ||
-            occupied.some((b) => hit(b, box, 3))
-          )
-            continue;
-          best = { box, x, y };
-          ctx.beginPath();
-          ctx.strokeStyle = '#6d83a8';
-          ctx.lineWidth = 1.1;
-          ctx.moveTo(p.x, p.y);
-          ctx.lineTo(x, y);
-          ctx.stroke();
-          break;
-        }
-        if (best) break;
-      }
-    }
-    if (best && (p.big || p.chosen || p.highlight || score < 4.4 || z > 1.7)) {
+    if (
+      best &&
+      (p.big || p.chosen || p.highlight || score < (z < HOT_ZOOM ? 4.4 : line || z >= 6 ? 5 : 2.5))
+    ) {
+      labelled.push(p);
       p.lbl = best.box;
       occupied.push(p.chosen ? rect(best.x, best.y, w + 11, h + 9) : best.box);
       if (p.chosen) {
@@ -1766,49 +1848,54 @@ function renderMap() {
           best.x,
           best.y,
           fs,
-          p.big || p.highlight || (p.isCity && z >= HOT_ZOOM),
+          p.big || p.highlight,
           p.highlight ? '#1456c4' : p.big ? '#182943' : p.stop && p.extra ? '#566981' : '#364760',
           4.2,
         );
     }
   }
 }
+// Side profile in local track coordinates. Mirror the roof on westbound runs.
+const trainBody = new Path2D('M-11.8 -3.6 Q-11.8 -5.6 -9.6 -5.6 H1.2 C5.7 -5.6 7.3 -2.3 10.6 -.3 Q14.5 2 12.4 3.6 Q11.1 4.7 6 4.7 H-10 Q-11.8 4.7 -11.8 3 Z');
+const windscreen = new Path2D('M2 -4.65 C5.2 -4.65 7 -1.8 9.5 -.2 L5.4 -.55 Q4.2 -.65 3.65 -1.6 Z');
+const trainStripe = new Path2D('M-11.8 .9 H3.5 Q8.5 .9 12.7 2.55 Q10 4.7 4 4.7 H-11.8 Z');
 function trainGlyph(k, x, y, angle, color, size = 1) {
   k.save();
   k.translate(x, y);
   k.rotate(angle);
-  k.scale(size, size);
-  k.beginPath();
-  k.moveTo(-8, -5);
-  k.lineTo(3, -5);
-  k.quadraticCurveTo(6, -5, 9.5, -1);
-  k.quadraticCurveTo(12, 2, 9, 4);
-  k.lineTo(6, 5);
-  k.lineTo(-8, 5);
-  k.quadraticCurveTo(-10, 5, -10, 3);
-  k.lineTo(-10, -3);
-  k.quadraticCurveTo(-10, -5, -8, -5);
-  k.closePath();
-  k.shadowColor = '#102b5238';
-  k.shadowBlur = 4;
-  k.shadowOffsetY = 1;
-  k.lineWidth = 1.8;
-  k.strokeStyle = 'white';
-  k.stroke();
-  k.shadowColor = 'transparent';
-  k.fillStyle = color;
-  k.fill();
-  k.fillStyle = 'white';
-  k.beginPath();
-  k.moveTo(2, -2.65);
-  k.lineTo(4.6, -2.65);
-  k.lineTo(7.6, 0);
-  k.lineTo(2, 0);
-  k.closePath();
-  k.fill();
-  k.fillRect(-7, -2.5, 2.7, 2.5);
-  k.fillRect(-2.5, -2.5, 2.7, 2.5);
-  k.fillRect(-7, 2, 12, 1);
+  k.scale(size, Math.cos(angle)<0 ? -size : size);
+  k.lineJoin='round';
+  k.strokeStyle='#fff';
+  k.lineWidth=4.2;
+  k.shadowColor='#102b5259';
+  k.shadowBlur=3;
+  k.shadowOffsetY=1;
+  k.stroke(trainBody);
+  k.shadowColor='transparent';
+  k.fillStyle='#203653';
+  for(const offset of [-7.5,5.5]){
+    k.beginPath();
+    k.roundRect(offset-2.2,3.2,4.4,3,1.4);
+    k.fill();
+  }
+  k.fillStyle='#fff';
+  k.fill(trainBody);
+  k.save();
+  k.clip(trainBody);
+  k.fillStyle=color;
+  k.fill(trainStripe);
+  k.fillRect(-12,-5.7,15,1.4);
+  k.restore();
+  k.strokeStyle=color;
+  k.lineWidth=1.65;
+  k.stroke(trainBody);
+  k.fillStyle='#162f50';
+  k.fill(windscreen);
+  for(const left of [-9.7,-5.8,-1.9]){
+    k.beginPath();
+    k.roundRect(left,-3.15,2.85,2.55,.65);
+    k.fill();
+  }
   k.restore();
 }
 function trainTag(k, m, r, big) {
@@ -1860,6 +1947,7 @@ function renderMoving() {
     for (const t of line ? line.runs : national) {
       if (!enroute(t) || (line && !matchesKind(t))) continue;
       const p = position(t);
+      if (!line && !hasMapPosition(p)) continue;
       if (!line && p.extra) {
         add(t, p, getExtra(p.extra), p.extra < 0 ? 1 - p.frac : p.frac, p.extra < 0 ? -1 : 1);
         continue;
@@ -1987,7 +2075,9 @@ $('#ticks').innerHTML = Array.from(
 ).join('');
 function buildChart() {
   const byKind = line && !train && kind;
-  let cache = byKind ? ((line.histByKind ??= {})[kind] ??= {}) : train || line || db;
+  let cache = byKind
+    ? ((line.histByKind ??= {})[kind] ??= {})
+    : train || line || ((db.histGroups ??= {})[[cat, area, showExtra]] ??= {});
   if (cache.hist) {
     counts = cache.hist;
     peak = Math.max(...counts, 1);
@@ -2079,7 +2169,13 @@ function tick(force = false) {
       $('#live').classList.toggle('off', !live);
       $('#mapTitle').innerHTML =
         '<h1>' +
-        (train ? esc(train.code) + ' 次列车' : line ? flag(line) + line.name : '全国高铁运行图') +
+        (train
+          ? esc(train.code) + ' 次列车'
+          : line
+            ? flag(line) + line.name
+            : cat === '全部'
+              ? '全国铁路运行图'
+              : cat + '线路' + (area ? ' · ' + area : '')) +
         (train || line ? back(train ? '返回' : '全国路网') : '') +
         '</h1><div class="stats" id="stats"></div>' +
         (line && !train && !picking && line.members
@@ -2096,7 +2192,7 @@ function tick(force = false) {
             (line ? '起讫站' : '枢纽城市') +
             '</span><span><i class="node"></i>' +
             (line ? '沿途车站' : '途经城市') +
-            '</span><span><i class="miniTrain"></i>在途列车</span>';
+            '</span><span><i class="miniTrain"></i>行进方向</span>';
     }
   }
   if (force || redraw || changed || (playing && now - lastDraw > (speed > 10 ? 42 : 160))) {
@@ -2141,7 +2237,7 @@ function tick(force = false) {
             ? '<b>' + zonesFor(line).length + '</b> 个省级行政区'
             : line
               ? '<b>' + line.stops.length + '</b> 个站点'
-              : '<b>' + lines.length + '</b> 条线路') +
+              : '<b>' + lines.filter(groupOK).length + '</b> 条线路') +
           '<em></em>按时刻表推算';
     }
   }
@@ -2187,6 +2283,7 @@ function locate(p) {
   if (!graph)
     for (let i = tracks.length - 1; i >= 0; i--) {
       let t = tracks[i];
+      if (!line && !groupOK(lines[i])) continue;
       if (ctx.isPointInStroke(t.stroke, p.x * dpr, p.y * dpr)) return { rail: lines[i] };
     }
   return null;
@@ -2525,9 +2622,9 @@ document.addEventListener('click', (e) => {
     }
     toggleSide(false);
   } else if (d.cat) {
-    cat = d.cat;
+    cat = cat === d.cat && cat.length > 2 ? cat.slice(0, 2) : d.cat;
     area = '';
-    renderPanel();
+    refreshGroup();
   } else if (d.rate) {
     if (replay && replay.at < replay.end) {
       baseMin = replay.at;
@@ -2545,7 +2642,14 @@ panel.addEventListener('change', (e) => {
   const k = e.target.id,
     v = e.target.value;
   if (k === 'kind') kind = v;
-  if (k === 'area') area = v;
+  if (k === 'area') {
+    area = v;
+    return refreshGroup();
+  }
+  if (k === 'extraSwitch') {
+    showExtra = e.target.checked;
+    return refreshGroup();
+  }
   if (k === 'only') only = !!v;
   limit = 55;
   renderPanel();
@@ -2651,7 +2755,7 @@ $('#copy').innerHTML =
   num(names.length) +
   ' 条车站记录。查询覆盖全部记录。全国图展示匹配到 ' +
   lines.length +
-  ' 条线路或补充轨迹的 G、T、K、C、D 字头车次及台湾高铁列车。<a href="https://www.12306.cn/mormhweb/zxdt/202611/t20261105_46591.html?tab=t2" target="_blank" rel="noopener">车次编码说明</a></p>' +
+  ' 条线路或补充轨迹的 G、T、K、C、D、V、S、Z、N 字头车次及台湾高铁列车。<a href="https://www.12306.cn/mormhweb/zxdt/202611/t20261105_46591.html?tab=t2" target="_blank" rel="noopener">车次编码说明</a></p>' +
   '<h3>台湾高铁</h3><p>南港至左营共 12 站，按当天南下、北上共 ' +
   db.thsr.count +
   ' 班列车的到发时刻推演。可搜索「台湾高铁」「左营」或车次「0129」。南港、台北两站归入台北，板桥归入新北，左营归入高雄。每日重复这份时刻表，未计入其他日期的班次调整。</p>' +
@@ -2660,7 +2764,7 @@ $('#copy').innerHTML =
   ' 个城市及地区分组或 ' +
   num(places.length) +
   ' 个去重站名。同城分组参考 <a href="https://kyfw.12306.cn/otn/resources/js/framework/station_name.js" target="_blank" rel="noopener">铁路 12306 站名表</a>，未匹配到分组的车站按原名显示。灰线是按列车停站顺序简化的联系，不能用来判断实际轨道或高铁覆盖。</p>' +
-  '<h3>如何阅读这张图</h3><p>全国图采用阿尔伯斯等积投影，海岸线和水系来自 <a href="https://www.naturalearthdata.com/downloads/10m-physical-vectors/" target="_blank" rel="noopener">Natural Earth</a>，省界和城市中心参考 <a href="https://datav.aliyun.com/portal/school/atlas/area_selector" target="_blank" rel="noopener">DataV</a>。缺少中心坐标的分组使用当地代表站。车站坐标来自列车视界及<a href="https://github.com/repeat/taiwan-high-speed-rail-stations" target="_blank" rel="noopener">台湾高铁站资料</a>。区域线路以浅色显示。1,478 个相邻站区间中，1,391 个使用简化轨迹，另 87 个按站址直连。蓝灰细线表示尚未完整归入具名线路的列车轨迹，仅在未筛选的全国图中显示。数据可能存在局部偏移，仅供运行图展示。单线图与车次详情按站序示意。线路参考 <a href="https://www.china-emu.cn/RailRoads/Mainlines/" target="_blank" rel="noopener">骨干线路</a> 和 <a href="https://www.china-emu.cn/RailRoads/Area/" target="_blank" rel="noopener">区域线路</a>，按轨迹和停站推断归属。共线、平行线路与跨线车可能有误，部分站点及区段已简化。</p>' +
+  '<h3>如何阅读这张图</h3><p>全国图采用阿尔伯斯等积投影，海岸线和水系来自 <a href="https://www.naturalearthdata.com/downloads/10m-physical-vectors/" target="_blank" rel="noopener">Natural Earth</a>，省界和城市中心参考 <a href="https://datav.aliyun.com/portal/school/atlas/area_selector" target="_blank" rel="noopener">DataV</a>。缺少中心坐标的分组使用当地代表站。车站坐标来自列车视界及<a href="https://github.com/repeat/taiwan-high-speed-rail-stations" target="_blank" rel="noopener">台湾高铁站资料</a>。总览中普速用虚线，高速用实线。高速组含城际、快速铁路及配套联络线，分类为展示口径，并非官方速度等级。线路轨迹综合停站区间、邻近轨迹拼接与 © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap 贡献者（ODbL）</a> 数据推算。缺乏细节的短区间使用站间示意，平行线路可能误配。流线型车头指向行进方向，不代表官方上下行编号。蓝灰细线表示尚未完整归入具名线路的列车轨迹，仅在未筛选的全国图中显示。数据可能存在局部偏移，仅供运行图展示。单线图与车次详情按站序示意。线路参考 <a href="https://www.china-emu.cn/RailRoads/Mainlines/" target="_blank" rel="noopener">骨干线路</a> 和 <a href="https://www.china-emu.cn/RailRoads/Area/" target="_blank" rel="noopener">区域线路</a>，按轨迹和停站推断归属。共线、平行线路与跨线车可能有误，部分站点及区段已简化。</p>' +
   '<p>在途数包含按当前时刻推算处于图示线路上的列车。密集处只展示部分图标和车次标签。单线列表包括途经该线的全程车次。车次图按实际停站顺序排列。</p>' +
   '<h3>时间与交互</h3><p>实时推演采用北京时间，每日重复这份时刻表。午夜后兼顾前一天出发的跨日列车。下方柱图按 10 分钟采样。拖动时间轴切换为模拟，点「实时」恢复。点「多选」可同时勾选多条线路。沿途省份用浅色区分，按地图上的线路轨迹与省界相交计算。跨线车在合计和在途统计中只计一次。选中线路后，其他线路置灰。点击「查看单线图」展开所有沿途站。鼠标悬停在列车图标、车次标签或列表车次上可查看推算状态，滚轮或双指缩放。</p>';
 new ResizeObserver(() => {
